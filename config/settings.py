@@ -370,6 +370,12 @@ if USE_FORNITORI_PREFIX:
 
 IMPORT_EXPORT_FORMATS = [XLSX, CSV]  # ordine = priorità nel menu
 
+# Campi massimi di un POST. La scheda fornitore con più righe di servizi
+# superava il default (1000) e il server rispondeva 400 perdendo le modifiche.
+# Deve restare sopra static/admin/js/vms_form_limits.js (maxFormFields): il
+# browser blocca prima, qui c'è solo l'ultima rete di sicurezza.
+DATA_UPLOAD_MAX_NUMBER_FIELDS = 3000
+
 # STATIC
 # -----------------------------------------------------------------------------
 # Static & Media
