@@ -238,6 +238,20 @@ def ensure_companies(**kwargs):
         )
 
 
+def _qualification_snapshot(instance):
+    """(stato, data) di qualifica come caricati, oppure None se uno dei due è
+    differito (`.only()`/`.defer()`, es. il collector della cancellazione):
+    leggere un campo differito dentro `from_db` ricarica l'istanza, che
+    richiama `from_db` e cicla all'infinito (RecursionError)."""
+    state = instance.__dict__
+    if (
+        "qualification_status" not in state
+        or "qualification_date" not in state
+    ):
+        return None
+    return state["qualification_status"], state["qualification_date"]
+
+
 def section_field(**kwargs):
     """FK alla sezione (Comune o società) di un elemento del fornitore."""
     return models.ForeignKey(
@@ -2336,10 +2350,7 @@ class Vendor(models.Model):
     def _remember_qualification(self):
         """Stato e data di qualifica come letti/salvati, per capire in save()
         se lo stato è cambiato e la data non è stata toccata a mano."""
-        self._loaded_qualification = (
-            self.qualification_status,
-            self.qualification_date,
-        )
+        self._loaded_qualification = _qualification_snapshot(self)
 
     # Save method
     def save(self, *args, **kwargs):
@@ -2837,10 +2848,7 @@ class VendorCompany(models.Model):
         return instance
 
     def _remember_qualification(self):
-        self._loaded_qualification = (
-            self.qualification_status,
-            self.qualification_date,
-        )
+        self._loaded_qualification = _qualification_snapshot(self)
 
     def save(self, *args, **kwargs):
         if not self.qualification_status:
@@ -3368,3 +3376,113 @@ def _sync_vendors_on_competence_catalog_change(sender, instance, **kwargs):
             )
         )
     )
+
+
+class DeletedVendor(models.Model):
+    """Registro dei fornitori eliminati: chi, quando e cosa c'era.
+
+    Una riga per cancellazione, scritta nella stessa transazione della
+    cancellazione. I dati sono una copia testuale (niente chiavi esterne al
+    fornitore, che non esiste più); l'utente resta collegato finché esiste e
+    la sua email è conservata comunque.
+    """
+
+    SOURCE_ADMIN = "ADMIN"
+    SOURCE_ADMIN_BULK = "ADMIN_BULK"
+    SOURCE_CHOICES = [
+        (SOURCE_ADMIN, _("Admin (singolo)")),
+        (SOURCE_ADMIN_BULK, _("Admin (azione massiva)")),
+    ]
+
+    vendor_code = models.CharField(
+        _("Codice fornitore"), max_length=50, db_index=True
+    )
+    name = models.CharField(_("Ragione sociale"), max_length=255, blank=True)
+    vat_number = models.CharField(_("Partita IVA"), max_length=50, blank=True)
+    fiscal_code = models.CharField(
+        _("Codice fiscale"), max_length=50, blank=True
+    )
+    sage_code = models.CharField(_("Codice SAGE"), max_length=50, blank=True)
+    old_code = models.CharField(_("Vecchio codice"), max_length=50, blank=True)
+    email = models.CharField(_("Email"), max_length=254, blank=True)
+    category_name = models.CharField(
+        _("Classificazione"), max_length=255, blank=True
+    )
+    qualification_status = models.CharField(
+        _("Stato di qualifica"), max_length=20, blank=True
+    )
+    company_sections = models.CharField(
+        _("Sezioni società"), max_length=255, blank=True
+    )
+    embyon_accounts = models.TextField(_("Conti Embyon"), blank=True)
+    managed_by_email = models.CharField(
+        _("Utente di gestione primario"), max_length=254, blank=True
+    )
+    documents_count = models.PositiveIntegerField(_("Documenti"), default=0)
+    competences_count = models.PositiveIntegerField(_("Requisiti"), default=0)
+    services_count = models.PositiveIntegerField(_("Servizi"), default=0)
+    portal_users_count = models.PositiveIntegerField(
+        _("Utenti portale"), default=0
+    )
+    deleted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name=_("Eliminato da"),
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    deleted_by_email = models.CharField(
+        _("Email di chi ha eliminato"), max_length=254, blank=True
+    )
+    deleted_at = models.DateTimeField(
+        _("Eliminato il"), auto_now_add=True, db_index=True
+    )
+    source = models.CharField(
+        _("Origine"),
+        max_length=20,
+        choices=SOURCE_CHOICES,
+        default=SOURCE_ADMIN,
+    )
+
+    class Meta:
+        verbose_name = _("Fornitore eliminato")
+        verbose_name_plural = _("Fornitori eliminati")
+        ordering = ["-deleted_at"]
+
+    def __str__(self):
+        return f"{self.vendor_code} - {self.name}"
+
+    @classmethod
+    def record(cls, vendor, user, source=SOURCE_ADMIN):
+        """Registra la cancellazione di `vendor` fatta da `user`. Da chiamare
+        prima di eliminare il fornitore, nella stessa transazione."""
+        sections = list(vendor.company_sections.all())
+        accounts = [
+            f"{account.company_id}: {account.account_code}"
+            for section in sections
+            for account in section.accounts.all()
+        ]
+        return cls.objects.create(
+            vendor_code=vendor.pk,
+            name=vendor.name or "",
+            vat_number=vendor.vat_number or "",
+            fiscal_code=vendor.fiscal_code or "",
+            sage_code=vendor.sage_code or "",
+            old_code=vendor.old_code or "",
+            email=vendor.email or "",
+            category_name=vendor.category.name if vendor.category_id else "",
+            qualification_status=vendor.qualification_status or "",
+            company_sections=", ".join(s.company_id for s in sections),
+            embyon_accounts="; ".join(accounts),
+            managed_by_email=(
+                vendor.managed_by.email if vendor.managed_by_id else ""
+            ),
+            documents_count=vendor.documents.count(),
+            competences_count=vendor.vendor_competences.count(),
+            services_count=vendor.vendor_services.count(),
+            portal_users_count=vendor.users.count(),
+            deleted_by=user if getattr(user, "pk", None) else None,
+            deleted_by_email=getattr(user, "email", "") or "",
+            source=source,
+        )

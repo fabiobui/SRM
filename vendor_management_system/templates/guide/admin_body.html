@@ -83,9 +83,11 @@
         <li>Apri la tab <strong>Documenti Contrattuali</strong>, <strong>Servizi Erogati</strong> o <strong>Abilitazioni e Requisiti Professionali</strong>.</li>
         <li>Scegli il set dal menu a tendina e premi <strong>Applica set</strong>. Il menu propone i set validi per la classificazione del fornitore (principale e aggiuntive) più quelli universali.</li>
         <li>Con due classificazioni applica un set per ciascuna: le righe già presenti non vengono duplicate.</li>
+        <li><strong>Alla scelta di una classificazione</strong> (principale o aggiuntiva, anche su un fornitore nuovo) compare una finestra che elenca i set collegati, divisi in documenti, requisiti e servizi. Dal menu <strong>Applica nella sezione</strong> scegli dove metterli: Comune o una delle società del fornitore. Con <strong>Applica e salva</strong> la scheda viene salvata e i set vengono applicati subito, senza duplicati anche se più set contengono la stessa voce. I documenti con ambito <em>comune a tutte le società</em> finiscono sempre nella sezione Comune, qualunque sezione tu scelga; con <strong>No, grazie</strong> non cambia nulla. Togliere una classificazione non rimuove le righe già inserite.</li>
+        <li><strong>Modifiche non salvate:</strong> se nella scheda hai modifiche e clicchi un link che cambia pagina (per esempio un'altra sezione), compare una finestra: <strong>Salva e continua</strong> salva e poi apre la pagina richiesta, <strong>Non salvare</strong> scarta le modifiche e apre la pagina. Un click fuori dalla finestra la chiude e resti sulla scheda.</li>
         <li>Elimina con il cestino le righe che non servono, poi <strong>salva la scheda</strong>.</li>
     </ol>
-    <p><strong>Limite di righe:</strong> ogni tab accetta al massimo 100 righe. Se un set ne farebbe superare il numero, non viene applicato e un messaggio rosso indica quante righe aggiungerebbe: le righe già inserite restano dove sono. Salva, elimina quelle non necessarie e riprova. Se al salvataggio la scheda ha troppi campi in totale, il browser mostra un avviso e <strong>non invia nulla</strong>: le modifiche restano nella pagina e puoi toglierne alcune o salvare a gruppi.</p>
+    <p><strong>Limite di righe:</strong> ogni tab accetta al massimo 100 righe. Se un set ne farebbe superare il numero, vengono aggiunte le righe che ci stanno e un messaggio indica quante sono rimaste fuori: le righe già inserite restano dove sono. Salva, elimina quelle non necessarie e applica di nuovo il set. Se al salvataggio la scheda ha troppi campi in totale, il browser mostra un avviso e <strong>non invia nulla</strong>: le modifiche restano nella pagina e puoi toglierne alcune o salvare a gruppi.</p>
     <h4>Documenti e requisiti: due modi di procedere</h4>
     <ul>
         <li><strong>Carichi tu</strong> il file con data di emissione e scadenza (la scadenza si calcola dalla validità del tipo documento).</li>
@@ -112,6 +114,7 @@
     <ol class="g-steps">
         <li>Verifica che il fornitore abbia l'<strong>email</strong> nella tab Contatti (è l'unico dato obbligatorio) e, se vuoi i promemoria, il flag <strong>Notifiche scadenze via email</strong>.</li>
         <li>Nella scheda premi <strong>Crea accesso portale</strong> (diventa <em>Gestisci accesso portale</em> quando l'utenza esiste), poi <strong>Crea accesso e invia invito</strong>.</li>
+        <li>Se la scheda non ha un <strong>utente di gestione primario</strong>, la pagina lo avvisa: chi crea l'accesso (Admin, Back Office o Buyer) viene impostato in automatico come utente di gestione primario di quel fornitore.</li>
         <li>Il fornitore riceve l'email <em>"Attivazione del tuo accesso al Portale Fornitori"</em> con un link monouso valido <strong>3 giorni</strong> per impostare la password.</li>
     </ol>
     <div class="g-table-wrap"><table class="g-table">
@@ -162,6 +165,7 @@
         <div class="g-tile"><strong>Programma audit (30 giorni)</strong>Fissa il prossimo audit a 30 giorni da oggi.</div>
     </div>
     <p><strong>Filtri disponibili:</strong> stato qualifica, attivo, classificazione, tipo, valutazione finale, società (sezioni del fornitore), attivo in Embyon, utenti di gestione, zone di competenza. La colonna <em>Sezioni società</em> mostra lo stato di qualifica per ogni società; la ricerca trova anche codice SAGE e conti Embyon.</p>
+    <p><strong>Eliminare un fornitore:</strong> accanto al codice di ogni riga c'è l'icona del cestino (se hai il permesso di cancellare). Apre la pagina di conferma, dove vedi cosa verrà eliminato insieme al fornitore (sezioni, documenti, servizi, requisiti): l'eliminazione avviene solo dopo la tua conferma e non si può annullare. Ogni cancellazione (singola o con l'azione massiva) viene registrata in <strong>Fornitori eliminati</strong> (sezione Vendors): codice, ragione sociale, P.IVA, codici SAGE ed Embyon, sezioni, quanti documenti, requisiti e servizi aveva, chi l'ha eliminato e quando. Il registro è di sola consultazione.</p>
 </section>
 
 <section class="guide-section" id="ga-scadenze" data-title="Scadenze e promemoria" data-icon="fa-bell">

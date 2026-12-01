@@ -71,6 +71,37 @@ def pending_invite(user):
     )
 
 
+MANAGER_ROLES = ("admin", "bo_user", "buyer")
+
+
+def manager_notice(vendor, user):
+    """Avviso mostrato prima della creazione dell'accesso: senza utente di
+    gestione primario, chi lo richiede lo diventa. Vuoto se non serve."""
+    if vendor.managed_by_id:
+        return ""
+    if user.role in MANAGER_ROLES:
+        return (
+            "Il fornitore non ha un utente di gestione primario: "
+            f"{user} verrà impostato in automatico come utente di gestione "
+            "primario di questa anagrafica."
+        )
+    return (
+        "Il fornitore non ha un utente di gestione primario e il tuo ruolo "
+        "non può ricoprirlo: ricordati di assegnarlo dalla scheda."
+    )
+
+
+def assign_requester_as_manager(vendor, user):
+    """Imposta `user` come utente di gestione primario se manca. Ritorna vero
+    se l'ha assegnato."""
+    if vendor.managed_by_id or user.role not in MANAGER_ROLES:
+        return False
+    vendor.managed_by = user
+    # update() per non far scattare logiche di salvataggio della scheda
+    type(vendor).objects.filter(pk=vendor.pk).update(managed_by=user)
+    return True
+
+
 def create_portal_user(vendor):
     """Crea l'utente portale del vendor con l'email dell'anagrafica.
 
