@@ -84,6 +84,22 @@
                 var existing = collectExistingIds();
                 var emptyRows = collectEmptyRows();
 
+                // Se il set farebbe superare il massimo di righe non si
+                // aggiunge nulla: le righe già in pagina restano intatte.
+                var maxRows = (window.vmsFormLimits || {}).maxRowsPerInline || 100;
+                var toAdd = items.filter(function (item) {
+                    return !existing.has(String(item.id));
+                }).length;
+                if (existing.size + toAdd > maxRows) {
+                    ui.message.className = 'vms-set-message text-danger';
+                    ui.message.textContent = interpolate(
+                        gettextSafe('Set non applicato: aggiungerebbe %s righe e ne avresti %s in totale (massimo %s). Salva le modifiche attuali ed elimina le righe non necessarie prima di applicare altri set.'),
+                        [toAdd, existing.size + toAdd, maxRows]
+                    );
+                    return;
+                }
+                ui.message.className = 'vms-set-message text-muted';
+
                 var added = 0, skipped = 0;
                 items.forEach(function (item) {
                     var id = String(item.id);

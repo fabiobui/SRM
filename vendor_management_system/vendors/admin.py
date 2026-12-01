@@ -2408,7 +2408,9 @@ class VendorAdmin(admin.ModelAdmin):
 
     class Media:
         js = (
+            "admin/js/vms_form_limits.js",
             "admin/js/vendor_form_guard.js",
+            "admin/js/form_size_guard.js",
             "admin/js/vendor_inline_trash.js",
             "admin/js/contract_quick_save.js",
             "admin/js/set_applier_base.js",
