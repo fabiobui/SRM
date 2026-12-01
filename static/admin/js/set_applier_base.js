@@ -79,31 +79,25 @@
 
             // --------------------------------------------------------------
 
+            // Registro per chi deve applicare un set da fuori (es. la modale
+            // che parte al cambio di classificazione).
+            window.vmsSetApplier.instances = window.vmsSetApplier.instances || {};
+            window.vmsSetApplier.instances[fieldSuffix] = { applySet: applySet, label: config.label };
+
+            // Applica le voci del set fino al massimo di righe dell'inline:
+            // quelle che non ci stanno vengono scartate e segnalate.
+            // Ritorna { added, skipped, overLimit }.
             function applySet(set) {
                 var items = set[itemsKey] || [];
                 var existing = collectExistingIds();
                 var emptyRows = collectEmptyRows();
-
-                // Se il set farebbe superare il massimo di righe non si
-                // aggiunge nulla: le righe già in pagina restano intatte.
                 var maxRows = (window.vmsFormLimits || {}).maxRowsPerInline || 100;
-                var toAdd = items.filter(function (item) {
-                    return !existing.has(String(item.id));
-                }).length;
-                if (existing.size + toAdd > maxRows) {
-                    ui.message.className = 'vms-set-message text-danger';
-                    ui.message.textContent = interpolate(
-                        gettextSafe('Set non applicato: aggiungerebbe %s righe e ne avresti %s in totale (massimo %s). Salva le modifiche attuali ed elimina le righe non necessarie prima di applicare altri set.'),
-                        [toAdd, existing.size + toAdd, maxRows]
-                    );
-                    return;
-                }
-                ui.message.className = 'vms-set-message text-muted';
 
-                var added = 0, skipped = 0;
+                var added = 0, skipped = 0, overLimit = 0;
                 items.forEach(function (item) {
                     var id = String(item.id);
                     if (existing.has(id)) { skipped += 1; return; }
+                    if (existing.size >= maxRows) { overLimit += 1; return; }
 
                     var row = emptyRows.length ? emptyRows.shift() : addRow();
                     if (!row) { return; }
@@ -119,7 +113,15 @@
                 var parts = [];
                 parts.push(interpolate(gettextSafe('Aggiunte %s righe'), [added]));
                 if (skipped) parts.push(interpolate(gettextSafe('%s già presenti'), [skipped]));
+                ui.message.className = 'vms-set-message ' + (overLimit ? 'text-danger' : 'text-muted');
+                if (overLimit) {
+                    parts.push(interpolate(
+                        gettextSafe('%s non aggiunte per il limite di %s righe: salva ed elimina le righe non necessarie prima di applicare altri set'),
+                        [overLimit, maxRows]
+                    ));
+                }
                 ui.message.textContent = parts.join(', ') + '. ' + gettextSafe('Ricordati di salvare.');
+                return { added: added, skipped: skipped, overLimit: overLimit };
             }
 
             // Righe esistenti (non template, non in cancellazione) già valorizzate.

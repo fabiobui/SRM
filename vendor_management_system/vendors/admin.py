@@ -5,6 +5,7 @@ import io
 import json
 import os
 import re
+import uuid
 import zipfile
 
 from django import forms
@@ -13,6 +14,7 @@ from django.contrib import admin, messages
 from django.contrib.admin.options import IS_POPUP_VAR
 from django.contrib.admin.utils import unquote
 from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from django.db.models import Q, TextField
 from django.forms import modelform_factory
 from django.http import (
@@ -26,6 +28,7 @@ from django.template.response import TemplateResponse
 from django.urls import path, reverse
 from django.utils import timezone
 from django.utils.html import format_html, format_html_join
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.safestring import mark_safe
 from django.utils.translation import gettext_lazy as _
 from import_export import resources
@@ -45,8 +48,10 @@ from vendor_management_system.subcontractors.admin import (
 )
 from vendor_management_system.users.portal_access import (
     PortalAccessError,
+    assign_requester_as_manager,
     create_portal_user,
     invite_and_notify,
+    manager_notice,
     pending_invite,
     portal_users,
     reset_portal_credentials,
@@ -72,6 +77,11 @@ from .admin_sections import (
     sections_url,
     user_can_add_section,
 )
+from .category_sets import (
+    apply_category_sets,
+    sets_for_categories,
+    summary_text,
+)
 from .competence import (
     current_selection,
     set_vendor_competence,
@@ -85,6 +95,7 @@ from .models import (
     CompetenceSet,
     Contract,
     Country,
+    DeletedVendor,
     EvaluationCriterion,
     EvaluationFrequency,
     Evaluator,
@@ -1340,6 +1351,41 @@ class VendorAdmin(admin.ModelAdmin):
     # changelist faceva una query per riga.
     list_select_related = ("category", "managed_by")
 
+    def delete_model(self, request, obj):
+        # Registro delle cancellazioni: stessa transazione dell'eliminazione
+        with transaction.atomic():
+            DeletedVendor.record(obj, request.user)
+            super().delete_model(request, obj)
+
+    def delete_queryset(self, request, queryset):
+        with transaction.atomic():
+            for vendor in queryset.select_related("category", "managed_by"):
+                DeletedVendor.record(
+                    vendor, request.user, DeletedVendor.SOURCE_ADMIN_BULK
+                )
+            super().delete_queryset(request, queryset)
+
+    def get_list_display(self, request):
+        # Cestino accanto al codice: porta alla conferma di cancellazione
+        # senza aprire la sezione Comune. Solo con il permesso di cancellare;
+        # la colonna del link alla scheda resta il codice.
+        columns = list(super().get_list_display(request))
+        if self.has_delete_permission(request):
+
+            def delete_link(obj):
+                url = reverse("admin:vendors_vendor_delete", args=[obj.pk])
+                return format_html(
+                    '<a href="{}" class="text-danger" title="{}" '
+                    'aria-label="{}"><i class="fas fa-trash"></i></a>',
+                    url,
+                    _("Elimina fornitore"),
+                    _("Elimina fornitore %(name)s") % {"name": obj.name},
+                )
+
+            delete_link.short_description = ""
+            columns.insert(1, delete_link)
+        return columns
+
     def get_queryset(self, request):
         # Per le colonne "Portale attivato" e "Sezioni" (evita una query
         # per riga).
@@ -1579,6 +1625,11 @@ class VendorAdmin(admin.ModelAdmin):
                 "service-sets/",
                 self.admin_site.admin_view(self.service_sets_view),
                 name="vendors_vendor_service_sets",
+            ),
+            path(
+                "category-sets/",
+                self.admin_site.admin_view(self.category_sets_view),
+                name="vendors_vendor_category_sets",
             ),
             path(
                 "document-type-validity/",
@@ -1857,17 +1908,75 @@ class VendorAdmin(admin.ModelAdmin):
             post["_continue"] = "1"
             request.POST = post
 
+    def _apply_requested_sets(self, request, obj):
+        """Applica i set confermati nella modale (campi nascosti del form)
+        alla sezione scelta. Ritorna il codice della sezione se li ha
+        applicati, altrimenti None."""
+        code = (request.POST.get("apply_sets_section") or "").upper()
+        raw_ids = request.POST.get("apply_sets_categories", "")
+        if not code or not raw_ids:
+            return None
+        try:
+            ids = [uuid.UUID(p) for p in raw_ids.split(",") if p.strip()]
+        except ValueError:
+            return None
+        company = resolve_section(obj, code)
+        if company is None or not can_edit_section(request.user, code):
+            self.message_user(
+                request,
+                "Set non applicati: la sezione scelta non è disponibile o non "
+                "è modificabile.",
+                messages.WARNING,
+            )
+            return None
+        result = apply_category_sets(obj, ids, company)
+        if not result:
+            return None
+        over = any(counts["over"] for counts in result.values())
+        self.message_user(
+            request,
+            f"Set applicati alla sezione {company.label}. "
+            f"{summary_text(result)}.",
+            messages.WARNING if over else messages.SUCCESS,
+        )
+        return company.code
+
+    @staticmethod
+    def _safe_next_url(request):
+        """Destinazione richiesta dalla modale "modifiche non salvate": solo
+        URL dello stesso sito."""
+        target = request.POST.get("vms_next_url", "")
+        if target and url_has_allowed_host_and_scheme(
+            target,
+            allowed_hosts={request.get_host()},
+            require_https=request.is_secure(),
+        ):
+            return target
+        return None
+
     def response_add(self, request, obj, post_url_continue=None):
         self._salva_resta_sulla_scheda(request)
+        applied = self._apply_requested_sets(request, obj)
         response = super().response_add(request, obj, post_url_continue)
         if IS_POPUP_VAR in request.POST:
             return response
+        if applied:
+            return redirect(section_url(obj.pk, applied))
+        next_url = self._safe_next_url(request)
+        if next_url:
+            return redirect(next_url)
         # Fornitore creato: si sceglie la sezione su cui lavorare.
         return redirect(sections_url(obj.pk))
 
     def response_change(self, request, obj):
         self._salva_resta_sulla_scheda(request)
+        applied = self._apply_requested_sets(request, obj)
         response = super().response_change(request, obj)
+        if applied:
+            return redirect(section_url(obj.pk, applied))
+        next_url = self._safe_next_url(request)
+        if next_url:
+            return redirect(next_url)
         return self._keep_section_in_redirect(request, response)
 
     def _zip_entries(self, vendor, section, company=None):
@@ -1973,6 +2082,13 @@ class VendorAdmin(admin.ModelAdmin):
                 except PortalAccessError as exc:
                     self.message_user(request, str(exc), messages.ERROR)
                     return redirect(request.path)
+                if assign_requester_as_manager(vendor, request.user):
+                    self.message_user(
+                        request,
+                        f"{request.user} è stato impostato come utente di "
+                        "gestione primario del fornitore.",
+                        messages.INFO,
+                    )
                 invite_and_notify(self, request, user, created=True)
                 return redirect(change_url)
             if action == "resend":
@@ -2045,6 +2161,7 @@ class VendorAdmin(admin.ModelAdmin):
             "title": _("Accesso al portale fornitori"),
             "portal_users": users,
             "can_create": can_add_user and not users,
+            "manager_notice": manager_notice(vendor, request.user),
             "change_url": change_url,
             "email_redirect_to": settings.EMAIL_REDIRECT_TO,
             "invite_days": settings.PORTAL_INVITE_TIMEOUT_DAYS,
@@ -2319,7 +2436,11 @@ class VendorAdmin(admin.ModelAdmin):
                 Q(category__isnull=True) | Q(category_id__in=category_ids)
             )
 
-        sets = [
+        return JsonResponse({"sets": self._document_sets_payload(qs)})
+
+    @staticmethod
+    def _document_sets_payload(qs):
+        return [
             {
                 "id": s.pk,
                 "name": s.name,
@@ -2331,7 +2452,79 @@ class VendorAdmin(admin.ModelAdmin):
             }
             for s in qs
         ]
-        return JsonResponse({"sets": sets})
+
+    @staticmethod
+    def _competence_sets_payload(qs):
+        return [
+            {
+                "id": s.pk,
+                "name": s.name,
+                "items": [
+                    {"id": str(c.pk), "text": str(c)}
+                    for c in s.competences.filter(is_active=True)
+                ],
+            }
+            for s in qs
+        ]
+
+    @staticmethod
+    def _service_sets_payload(qs):
+        # Come nell'inline Servizi: solo i servizi specifici, non le
+        # categorie di servizio (ServiceType senza parent).
+        return [
+            {
+                "id": s.pk,
+                "name": s.name,
+                "items": [
+                    {"id": str(st.pk), "text": str(st)}
+                    for st in s.service_types.filter(
+                        is_active=True, parent__isnull=False
+                    )
+                ],
+            }
+            for s in qs
+        ]
+
+    def category_sets_view(self, request):
+        """Set legati alle classificazioni indicate (`?categories=id,id`),
+        antenati compresi, divisi per tipo. Serve alla modale che propone di
+        applicare i set quando si aggiunge una classificazione al fornitore:
+        niente set universali (categoria nulla), che non dipendono dalla
+        classificazione."""
+        raw_ids = [
+            part.strip()
+            for part in request.GET.get("categories", "").split(",")
+            if part.strip()
+        ]
+        try:
+            ids = [uuid.UUID(part) for part in raw_ids]
+        except ValueError:
+            return JsonResponse({"error": "categories non valido"}, status=400)
+
+        sets = sets_for_categories(ids)
+
+        # Sezioni in cui l'utente può applicare i set (solo scheda esistente:
+        # in creazione le sezioni le conosce il browser)
+        sections = []
+        vendor = Vendor.objects.filter(pk=request.GET.get("vendor")).first()
+        if vendor is not None:
+            sections = [
+                {"code": c.code, "label": c.label}
+                for c in vendor_sections(vendor)
+                if can_edit_section(request.user, c.code)
+            ]
+        return JsonResponse(
+            {
+                "document_sets": self._document_sets_payload(
+                    sets["documents"]
+                ),
+                "competence_sets": self._competence_sets_payload(
+                    sets["competences"]
+                ),
+                "service_sets": self._service_sets_payload(sets["services"]),
+                "sections": sections,
+            }
+        )
 
     def _vendor_category_scope(self, request):
         """Classificazioni del fornitore in URL (principale e aggiuntive), con
@@ -2363,18 +2556,7 @@ class VendorAdmin(admin.ModelAdmin):
         if scope:
             qs = qs.filter(Q(category__isnull=True) | Q(category_id__in=scope))
 
-        sets = [
-            {
-                "id": s.pk,
-                "name": s.name,
-                "items": [
-                    {"id": str(c.pk), "text": str(c)}
-                    for c in s.competences.filter(is_active=True)
-                ],
-            }
-            for s in qs
-        ]
-        return JsonResponse({"sets": sets})
+        return JsonResponse({"sets": self._competence_sets_payload(qs)})
 
     def service_sets_view(self, request):
         """Restituisce i set di servizi attivi (filtrati per la Classificazione
@@ -2391,20 +2573,7 @@ class VendorAdmin(admin.ModelAdmin):
         if scope:
             qs = qs.filter(Q(category__isnull=True) | Q(category_id__in=scope))
 
-        sets = [
-            {
-                "id": s.pk,
-                "name": s.name,
-                "items": [
-                    {"id": str(st.pk), "text": str(st)}
-                    for st in s.service_types.filter(
-                        is_active=True, parent__isnull=False
-                    )
-                ],
-            }
-            for s in qs
-        ]
-        return JsonResponse({"sets": sets})
+        return JsonResponse({"sets": self._service_sets_payload(qs)})
 
     class Media:
         js = (
@@ -2417,6 +2586,8 @@ class VendorAdmin(admin.ModelAdmin):
             "admin/js/document_set_applier.js",
             "admin/js/competence_set_applier.js",
             "admin/js/service_set_applier.js",
+            "admin/js/category_sets_prompt.js",
+            "admin/js/unsaved_changes_guard.js",
             "admin/js/document_expiry_calc.js",
             "admin/js/ocr_dates_admin.js",
             "admin/js/embyon_search.js",
@@ -2637,3 +2808,37 @@ class VendorAdmin(admin.ModelAdmin):
         )
 
     mark_for_audit.short_description = _("Programma audit (30 giorni)")
+
+
+@admin.register(DeletedVendor)
+class DeletedVendorAdmin(admin.ModelAdmin):
+    """Registro delle cancellazioni: sola consultazione."""
+
+    list_display = [
+        "vendor_code",
+        "name",
+        "vat_number",
+        "deleted_by_email",
+        "deleted_at",
+        "source",
+    ]
+    list_filter = ["source", "deleted_at"]
+    search_fields = [
+        "vendor_code",
+        "name",
+        "vat_number",
+        "fiscal_code",
+        "sage_code",
+        "old_code",
+        "deleted_by_email",
+    ]
+    date_hierarchy = "deleted_at"
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

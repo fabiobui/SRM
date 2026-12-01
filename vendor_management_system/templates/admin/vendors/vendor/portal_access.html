@@ -104,6 +104,11 @@
           con utente di accesso <strong>{{ original.email }}</strong>, e gli verrà inviata un'email
           con il link per impostare la password (valido {{ invite_days }} giorn{{ invite_days|pluralize:"o,i" }}).
         </p>
+        {% if manager_notice %}
+          <div class="alert alert-warning">
+            <i class="fas fa-user-tie"></i> {{ manager_notice }}
+          </div>
+        {% endif %}
         <form method="post">{% csrf_token %}
           <input type="hidden" name="action" value="create">
           <button type="submit" class="btn {{ jazzmin_ui.button_classes.success }}">
